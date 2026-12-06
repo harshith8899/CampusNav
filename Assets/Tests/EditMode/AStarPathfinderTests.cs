@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using CampusNav.Data;
 using CampusNav.Pathfinding;
@@ -6,27 +7,34 @@ namespace CampusNav.EditorTools.Tests
 {
     public class AStarPathfinderTests
     {
-        [Test]
-        public void FindPath_MainGateToRoom201_PassesThroughBothElevatorsInOrder()
+        private static AStarPathfinder BuildPathfinder()
         {
-            var provider = new LocalJsonMapDataProvider("sample_campus.json");
-            CampusData campus = provider.GetCampusData();
-            var waypointIndex = new WaypointIndex(campus);
-            var graph = new MapGraph(campus, waypointIndex);
-            var pathfinder = new AStarPathfinder(graph);
+            CampusData campus = new LocalJsonMapDataProvider("sample_campus.json").GetCampusData();
+            var index = new WaypointIndex(campus);
+            return new AStarPathfinder(new MapGraph(campus, index));
+        }
 
-            var path = pathfinder.FindPath("OUT_MAIN_GATE", "BLDG_A_F1_ROOM201");
+        [Test]
+        public void FindPath_MainGateToLibrary_FollowsFootpaths()
+        {
+            List<string> path = BuildPathfinder().FindPath("GATE_MAIN", "LIB_ENTRANCE");
 
-            Assert.IsNotNull(path, "Expected a path from OUT_MAIN_GATE to BLDG_A_F1_ROOM201.");
-            Assert.AreEqual("OUT_MAIN_GATE", path[0]);
-            Assert.AreEqual("BLDG_A_F1_ROOM201", path[path.Count - 1]);
+            CollectionAssert.AreEqual(new[] { "GATE_MAIN", "PATH_J1", "PATH_J2", "LIB_ENTRANCE" }, path);
+        }
 
-            int groundElevIndex = path.IndexOf("BLDG_A_F0_ELEV");
-            int firstFloorElevIndex = path.IndexOf("BLDG_A_F1_ELEV");
+        [Test]
+        public void FindPath_MainGateToCse_TakesShorterRouteNotDetour()
+        {
+            // Via PATH_J2: 40 + 40 + 40 = 120 m. Via PATH_J3: 40 + 50 + 41.2 = 131.2 m.
+            List<string> path = BuildPathfinder().FindPath("GATE_MAIN", "CSE_ENTRANCE");
 
-            Assert.GreaterOrEqual(groundElevIndex, 0, "Path does not pass through BLDG_A_F0_ELEV.");
-            Assert.GreaterOrEqual(firstFloorElevIndex, 0, "Path does not pass through BLDG_A_F1_ELEV.");
-            Assert.Less(groundElevIndex, firstFloorElevIndex, "Path reaches BLDG_A_F1_ELEV before BLDG_A_F0_ELEV.");
+            CollectionAssert.AreEqual(new[] { "GATE_MAIN", "PATH_J1", "PATH_J2", "CSE_ENTRANCE" }, path);
+        }
+
+        [Test]
+        public void FindPath_UnknownDestination_ReturnsNull()
+        {
+            Assert.IsNull(BuildPathfinder().FindPath("GATE_MAIN", "NO_SUCH_PLACE"));
         }
     }
 }

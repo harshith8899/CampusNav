@@ -5,42 +5,59 @@ using CampusNav.Search;
 
 namespace CampusNav.EditorTools.Tests
 {
-    public class RoomSearchIndexTests
+    public class PlaceSearchIndexTests
     {
-        private RoomSearchIndex BuildIndex()
+        private static PlaceSearchIndex BuildIndex()
         {
-            var provider = new LocalJsonMapDataProvider("sample_campus.json");
-            CampusData campus = provider.GetCampusData();
-            var waypointIndex = new WaypointIndex(campus);
-            return new RoomSearchIndex(campus, waypointIndex);
+            CampusData campus = new LocalJsonMapDataProvider("sample_campus.json").GetCampusData();
+            return new PlaceSearchIndex(campus, new WaypointIndex(campus));
         }
 
         [Test]
-        public void Search_RoomTwoOhOne_ReturnsExpectedWaypointId()
+        public void Search_PartialName_FindsBuildingEntrance()
         {
-            RoomSearchIndex index = BuildIndex();
+            var results = BuildIndex().Search("lib");
 
-            var results = index.Search("Room 201");
-
-            var ids = results.Select(r => r.WaypointId).Distinct().ToList();
-            CollectionAssert.AreEquivalent(new[] { "BLDG_A_F1_ROOM201" }, ids);
+            Assert.AreEqual(1, results.Count);
+            Assert.AreEqual("Central Library", results[0].DisplayName);
+            Assert.AreEqual("LIB_ENTRANCE", results[0].WaypointId);
+            Assert.AreEqual("BLDG_LIB", results[0].BuildingId);
         }
 
         [Test]
-        public void Search_BlockA_ReturnsExpectedWaypointIds()
+        public void Search_Alias_FindsBuilding()
         {
-            RoomSearchIndex index = BuildIndex();
+            var results = BuildIndex().Search("computer science");
 
-            var results = index.Search("Block A");
+            CollectionAssert.AreEqual(new[] { "CSE_ENTRANCE" }, results.Select(r => r.WaypointId));
+        }
 
-            // "Block A" matches the building entry itself, its entrance
-            // (indexed twice — once as a named room, once as the building's
-            // entrance waypoint), and every room whose display name is
-            // suffixed with the building name.
-            var ids = results.Select(r => r.WaypointId).Distinct().ToList();
-            CollectionAssert.AreEquivalent(
-                new[] { "BLDG_A_ENTRANCE", "BLDG_A_F0_ROOM101", "BLDG_A_F1_ROOM201" },
-                ids);
+        [Test]
+        public void Search_Landmark_FindsWaypointByNameAndAlias()
+        {
+            var index = BuildIndex();
+
+            CollectionAssert.AreEqual(new[] { "GATE_MAIN" }, index.Search("main gate").Select(r => r.WaypointId));
+            CollectionAssert.AreEqual(new[] { "CANTEEN" }, index.Search("cafeteria").Select(r => r.WaypointId));
+            Assert.IsNull(index.Search("gate").Single().BuildingId, "Landmarks have no building.");
+        }
+
+        [Test]
+        public void Search_EmptyQuery_ReturnsEveryPlaceAlphabetically()
+        {
+            var names = BuildIndex().Search("").Select(r => r.DisplayName);
+
+            CollectionAssert.AreEqual(new[] { "Canteen", "Central Library", "CSE Block", "Main Gate" }, names);
+        }
+
+        [Test]
+        public void Search_PrefixMatchesComeFirst()
+        {
+            // "m" starts "Main Gate" but only appears inside CSE Block's alias
+            // "computer science". Alphabetical order alone would put CSE Block first.
+            var names = BuildIndex().Search("m").Select(r => r.DisplayName);
+
+            CollectionAssert.AreEqual(new[] { "Main Gate", "CSE Block" }, names);
         }
     }
 }

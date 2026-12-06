@@ -6,91 +6,89 @@ namespace CampusNav.Search
 {
     public class SearchResult
     {
-        public string WaypointId;
-        public string DisplayName;   // what to show the user, e.g. "Room 101 — Block A"
-        public string BuildingId;
-        public string FloorId;
+        public string WaypointId;   // where a route to this place ends
+        public string DisplayName;  // what to show the user, e.g. "Central Library"
+        public string BuildingId;   // null for landmarks
     }
 
     /// <summary>
-    /// Builds a simple, fast, in-memory search over every named destination
-    /// on campus: rooms (waypoints with a roomName) and buildings themselves
-    /// (searchable by name, resolving to their entrance waypoint).
+    /// In-memory search over every named place on campus: buildings (by
+    /// name or alias, resolving to their entrance waypoint) and landmark
+    /// waypoints (gates, canteen, parking, ...).
     ///
-    /// This is intentionally simple (substring match, no fuzzy/typo
-    /// tolerance) so it has zero dependencies and is easy to swap for a
-    /// fuzzy-search library later without touching any calling code — every
-    /// caller only sees Search(string) -> List&lt;SearchResult&gt;.
+    /// Matching is a case-insensitive substring test against the name and
+    /// every alias, so "lib" finds "Central Library". Results whose name or
+    /// alias starts with the query come first, then alphabetical.
     /// </summary>
-    public class RoomSearchIndex
+    public class PlaceSearchIndex
     {
-        private readonly List<SearchResult> _entries = new List<SearchResult>();
-
-        public RoomSearchIndex(CampusData campus, WaypointIndex waypointIndex)
+        private class Entry
         {
-            Build(campus, waypointIndex);
+            public SearchResult Result;
+            public List<string> Terms; // lower-cased name + aliases
         }
 
-        private void Build(CampusData campus, WaypointIndex waypointIndex)
+        private readonly List<Entry> _entries = new List<Entry>();
+
+        public PlaceSearchIndex(CampusData campus, WaypointIndex waypointIndex)
         {
             if (campus == null) return;
 
-            // Index every named room waypoint (indoor or outdoor).
-            foreach (var resolved in waypointIndex.All.Values)
-            {
-                var wp = resolved.Waypoint;
-                if (string.IsNullOrWhiteSpace(wp.roomName)) continue;
-
-                string display = resolved.BuildingId != null
-                    ? $"{wp.roomName} — {BuildingName(campus, resolved.BuildingId)}"
-                    : wp.roomName;
-
-                _entries.Add(new SearchResult
-                {
-                    WaypointId = wp.id,
-                    DisplayName = display,
-                    BuildingId = resolved.BuildingId,
-                    FloorId = resolved.FloorId
-                });
-            }
-
-            // Also index each building itself, so "Block A" resolves
-            // straight to its entrance waypoint even with no specific room.
             foreach (var building in campus.buildings)
             {
-                if (string.IsNullOrEmpty(building.entranceWaypointId)) continue;
-
-                _entries.Add(new SearchResult
+                if (string.IsNullOrEmpty(building.entranceWaypointId) || !waypointIndex.TryGetById(building.entranceWaypointId, out _))
                 {
-                    WaypointId = building.entranceWaypointId,
-                    DisplayName = building.name,
-                    BuildingId = building.id,
-                    FloorId = null
-                });
+                    UnityEngine.Debug.LogWarning($"CampusNav: building '{building.id}' has no valid entrance waypoint; it won't be searchable.");
+                    continue;
+                }
+
+                Add(building.name, building.aliases, building.entranceWaypointId, building.id);
+            }
+
+            foreach (var wp in waypointIndex.All.Values)
+            {
+                if (wp.type != WaypointType.Landmark || string.IsNullOrWhiteSpace(wp.name)) continue;
+                Add(wp.name, wp.aliases, wp.id, null);
             }
         }
 
-        private static string BuildingName(CampusData campus, string buildingId)
+        private void Add(string name, List<string> aliases, string waypointId, string buildingId)
         {
-            var b = campus.buildings.FirstOrDefault(x => x.id == buildingId);
-            return b != null ? b.name : buildingId;
+            if (string.IsNullOrWhiteSpace(name)) return;
+
+            var terms = new List<string> { name.Trim().ToLowerInvariant() };
+            if (aliases != null)
+            {
+                terms.AddRange(aliases.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim().ToLowerInvariant()));
+            }
+
+            _entries.Add(new Entry
+            {
+                Result = new SearchResult { WaypointId = waypointId, DisplayName = name.Trim(), BuildingId = buildingId },
+                Terms = terms
+            });
         }
 
         /// <summary>
-        /// Case-insensitive substring search over display names. Empty query
-        /// returns everything (useful for showing a full destination list).
+        /// Returns matching places. An empty query returns every place,
+        /// alphabetically (useful for a full destination list).
         /// </summary>
         public List<SearchResult> Search(string query)
         {
-            if (string.IsNullOrWhiteSpace(query)) return new List<SearchResult>(_entries);
+            if (string.IsNullOrWhiteSpace(query))
+            {
+                return _entries.Select(e => e.Result).OrderBy(r => r.DisplayName).ToList();
+            }
 
             string q = query.Trim().ToLowerInvariant();
             return _entries
-                .Where(e => e.DisplayName.ToLowerInvariant().Contains(q))
-                .OrderBy(e => e.DisplayName)
+                .Where(e => e.Terms.Any(t => t.Contains(q)))
+                .OrderBy(e => e.Terms.Any(t => t.StartsWith(q)) ? 0 : 1)
+                .ThenBy(e => e.Result.DisplayName)
+                .Select(e => e.Result)
                 .ToList();
         }
 
-        public IReadOnlyList<SearchResult> AllEntries => _entries;
+        public int Count => _entries.Count;
     }
 }

@@ -1,15 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Merged into the generated Gradle manifest at build time (Unity auto-merges
-  any manifest found at this path). Declares only the two permissions
-  CampusNav actually needs on Android: camera (QR scanning + AR passthrough)
-  and location (outdoor GPS navigation). No other permissions are added here
-  — everything else in the final APK manifest comes from Unity's own
-  defaults or from the ARCore XR Plugin's own manifest merge (e.g. the
-  com.google.ar.core "AR required/optional" metadata), not from this file.
+  Custom MAIN manifest. In Unity 2022, a file at this path replaces Unity's
+  own main manifest, so it must keep Unity's launcher activity (without it
+  the app installs but has no home-screen icon and cannot be opened).
+  Beyond Unity's default it only adds the permissions CampusNav needs:
+  camera (AR camera view) and location (GPS navigation). ARCore's own
+  metadata is merged in by the ARCore XR Plugin.
 -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <application>
+        <activity android:name="com.unity3d.player.UnityPlayerActivity"
+                  android:theme="@style/UnityThemeSelector"
+                  android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="unityplayer.UnityActivity" android:value="true" />
+        </activity>
+    </application>
 </manifest>

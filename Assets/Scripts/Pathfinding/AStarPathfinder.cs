@@ -4,12 +4,9 @@ using UnityEngine;
 namespace CampusNav.Pathfinding
 {
     /// <summary>
-    /// Standard A* over a MapGraph. Because the graph is already flattened
-    /// across outdoor space, buildings, and floors, this single search
-    /// handles within-floor, cross-floor (elevator/stairs), and
-    /// cross-building (outdoor) routing with no special-casing — the
-    /// "hierarchy" lives in how the graph was built, not in the search
-    /// itself.
+    /// Standard A* over the campus footpath graph (MapGraph), using
+    /// straight-line distance as the heuristic. Returns the shortest walking
+    /// route as a list of waypoint ids.
     /// </summary>
     public class AStarPathfinder
     {
