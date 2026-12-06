@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DSCE Isometric Campus Map</title>
+<style>
+/* VOICE work tool, plain and exact
+   IDEA a surveyor's field sheet: the isometric campus, edited in place
+   PICTURE the canvas map itself, with drawn paths, entrances and landmarks
+   COLOUR system Canvas ground, white OSM paths, blue drawn paths, green entrances, red landmarks
+   TYPE system-ui
+   LAYOUT toolbar, map, contextual editor, checklist, export */
+:root{color-scheme:light dark}:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:15px/1.45 system-ui,sans-serif;background:Canvas;color:CanvasText}
+main{max-width:960px;margin:auto;padding:12px 16px 40px}h1{font-size:22px;margin:0 0 6px;line-height:1.1}
+p{margin:6px 0}small{opacity:.75}
+canvas{display:block;width:100%;height:62vh;min-height:320px;touch-action:none;border:1px solid #8886;border-radius:8px;background:#dfe8d8}
+button,input,select{font:inherit;font-size:16px;min-height:40px;padding:6px 10px;margin:3px 3px 3px 0;border:1px solid #8889;border-radius:6px;background:Field;color:FieldText}
+button{cursor:pointer}button.on{background:#2f6fd6;color:#fff;border-color:#2f6fd6}button:focus-visible,input:focus-visible{outline:2px solid #2f6fd6;outline-offset:1px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:2px}.sep{width:10px}
+.panel{border:1px solid #8886;border-radius:8px;padding:8px 10px;margin:8px 0;min-height:48px}
+.panel label{display:inline-flex;align-items:center;gap:6px;margin-right:8px}
+#miss button{min-height:32px;font-size:14px;padding:3px 8px}
+textarea{width:100%;height:110px;font:13px/1.4 ui-monospace,monospace}
+.key{display:flex;flex-wrap:wrap;gap:12px;font-size:13px}.key i{display:inline-block;width:14px;height:4px;vertical-align:middle;margin-right:4px}
+</style></head><body><main>
+<h1>DSCE isometric campus map</h1>
+<ol><li><a href="https://api.openstreetmap.org/api/0.6/map?bbox=77.5630,12.9060,77.5710,12.9130" target="_blank" rel="noopener">Download the campus area</a> (.osm file from OpenStreetMap), or reload a .geojson you exported here earlier.</li>
+<li>Load it: <input type="file" id="f" accept=".osm,.xml,.geojson,.json" aria-label="Map file"></li>
+<li>Name buildings, set floors, aliases and entrances; draw missing footpaths; add landmarks. Then export.</li></ol>
+<p id="s" role="status">No data loaded yet.</p>
+<div class="bar" role="toolbar" aria-label="Map tools">
+<button id="mSel" class="on">Select</button><button id="mPath">Draw path</button><button id="mLm">Add landmark</button>
+<span class="sep"></span><button id="undo" disabled>Undo</button>
+<span class="sep"></span><button id="l" aria-label="Rotate left">⟲</button><button id="r" aria-label="Rotate right">⟳</button><button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button>
+</div>
+<canvas id="c" aria-label="Isometric campus map"></canvas>
+<div class="key"><span><i style="background:#fff;outline:1px solid #8888"></i>OSM path</span><span><i style="background:#2f6fd6"></i>Drawn path</span><span><i style="background:#1f9d55;height:10px;width:10px;border-radius:50%"></i>Entrance</span><span><i style="background:#d33;height:10px;width:10px;border-radius:50%"></i>Landmark</span><span><i style="background:#ffcf33"></i>Selected</span></div>
+<div class="panel" id="ed" aria-live="polite"></div>
+<div class="panel"><b id="sum">Checklist</b><div id="miss"></div></div>
+<p><button id="x">Export GeoJSON</button><button id="cp">Copy</button><button id="reset">Clear saved session</button></p>
+<textarea id="o" readonly aria-label="Exported GeoJSON"></textarea>
+<p><small>Map data © OpenStreetMap contributors (ODbL). Floors marked as estimated default to 3; verify them on campus. Your edits are kept in this browser until you clear them; export to keep a copy.</small></p>
+</main><script>
+{
+const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d'),R=devicePixelRatio||1,KEY='dsce-map-v2';
+const O=[77.566833,12.909477],KX=111320*Math.cos(O[1]*Math.PI/180),KY=110540;
+let B=[],P=[],L=[],a=Math.PI/4,z=1.5,px=0,py=0,mode='sel',sel=null,draft=[],drawn=[],hist=[];
+const m=([lon,lat])=>[(lon-O[0])*KX,(lat-O[1])*KY];
+const esc=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const list=s=>String(s||'').split(',').map(t=>t.trim()).filter(Boolean);
+const r7=v=>+v.toFixed(7);
+function snap(){return JSON.stringify({B,P,L})}
+function push(){hist.push(snap());if(hist.length>60)hist.shift();$('undo').disabled=false}
+function restore(s){const d=JSON.parse(s);B=d.B||[];P=d.P||[];L=d.L||[];sel=null}
+function save(){try{localStorage.setItem(KEY,snap())}catch(e){}}
+function changed(){save();status();panel();draw()}
+function addB(ll,t){B.push({ll,name:t.name||'',aliases:Array.isArray(t.aliases)?t.aliases:list(t.aliases),levels:parseInt(t['building:levels']||t.levels)||3,est:t.levels_estimated!=null?!!t.levels_estimated:!(t['building:levels']||t.levels),entrance:Array.isArray(t.entrance)?t.entrance:null})}
+$('f').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const s=await file.text();push();B=[];P=[];L=[];sel=null;draft=[];
+if(s.trim()[0]=='{'){for(const f of JSON.parse(s).features||[]){const q=f.geometry||{},p=f.properties||{};
+if(q.type=='Polygon')addB(q.coordinates[0],{...p});else if(q.type=='LineString')P.push({ll:q.coordinates,src:p.source||'osm'});else if(q.type=='Point'&&p.kind=='landmark')L.push({p:q.coordinates,name:p.name||'',aliases:p.aliases||[],cat:p.category||'Other'})}}
+else{const d=new DOMParser().parseFromString(s,'text/xml'),N={},E=new Set();
+d.querySelectorAll('node').forEach(n=>{const id=n.getAttribute('id');N[id]=[+n.getAttribute('lon'),+n.getAttribute('lat')];if(n.querySelector('tag[k="entrance"]'))E.add(id)});
+d.querySelectorAll('way').forEach(w=>{const t={};w.querySelectorAll('tag').forEach(k=>t[k.getAttribute('k')]=k.getAttribute('v'));const ids=[...w.querySelectorAll('nd')].map(n=>n.getAttribute('ref')),ll=ids.map(i=>N[i]).filter(Boolean);
+if(t.building){addB(ll,t);const en=ids.find(i=>E.has(i));if(en)B[B.length-1].entrance=N[en]}else if(t.highway)P.push({ll,src:'osm'})})}
+px=py=0;changed();$('s').textContent+=' Loaded '+file.name+'.'}catch(x){$('s').textContent='Could not read that file. Use an .osm or .geojson export.'}};
+function pr(p,h=0){const[x,y]=m(p),X=x*Math.cos(a)-y*Math.sin(a),Y=x*Math.sin(a)+y*Math.cos(a);return[c.width/2+px+X*z*R,c.height/2+py+(-Y*.5-h*.866)*z*R]}
+function inv(sx,sy){const X=(sx-c.width/2-px)/(z*R),Y=-(sy-c.height/2-py)/(.5*z*R),x=X*Math.cos(a)+Y*Math.sin(a),y=-X*Math.sin(a)+Y*Math.cos(a);return[r7(O[0]+x/KX),r7(O[1]+y/KY)]}
+const depth=p=>{const[x,y]=m(p);return x*Math.sin(a)+y*Math.cos(a)};
+function path(q,close){g.beginPath();q.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));if(close)g.closePath()}
+function face(q,f){path(q,1);g.fillStyle=f;g.fill();g.stroke()}
+function dot(p,col,rad){const[x,y]=pr(p);g.beginPath();g.arc(x,y,rad*R,0,7);g.fillStyle=col;g.fill();g.lineWidth=2*R;g.strokeStyle='#fff';g.stroke()}
+function draw(){c.width=c.clientWidth*R;c.height=c.clientHeight*R;g.lineCap=g.lineJoin='round';
+for(const l of P){path(l.ll.map(p=>pr(p)));g.strokeStyle=sel&&sel.it===l?'#ffb000':l.src=='drawn'?'#2f6fd6':'#fff';g.lineWidth=(sel&&sel.it===l?6:3)*R;g.stroke()}
+if(draft.length){path(draft.map(p=>pr(p)));g.setLineDash([6*R,5*R]);g.strokeStyle='#2f6fd6';g.lineWidth=3*R;g.stroke();g.setLineDash([]);draft.forEach(p=>dot(p,'#2f6fd6',4))}
+g.strokeStyle='#445';g.lineWidth=1;
+drawn=[...B].sort((i,j)=>Math.max(...j.ll.map(depth))+Math.min(...j.ll.map(depth))-Math.max(...i.ll.map(depth))-Math.min(...i.ll.map(depth)));
+for(const b of drawn){const h=b.levels*3.2,s=sel&&sel.it===b;b.hit=[];
+b.ll.slice(1).map((p,i)=>[b.ll[i],p]).sort((u,v)=>depth(v[0])+depth(v[1])-depth(u[0])-depth(u[1])).forEach(([p,q])=>{const f=[pr(p),pr(q),pr(q,h),pr(p,h)];b.hit.push(f);face(f,Math.abs(pr(q)[0]-pr(p)[0])>Math.abs(pr(q)[1]-pr(p)[1])*2?'#c9a27e':'#a98464')});
+const t=b.ll.map(p=>pr(p,h));b.hit.push(t);face(t,s?'#ffcf33':b.name?'#e8835a':'#eee3d3')}
+for(const b of B)if(b.entrance)dot(b.entrance,'#1f9d55',5);
+g.font=12*R+'px system-ui';g.textAlign='center';g.lineWidth=3*R;g.strokeStyle='#fffc';
+for(const b of B)if(b.name){const t=b.ll.map(p=>pr(p,b.levels*3.2+3)),x=t.reduce((s,p)=>s+p[0],0)/t.length,y=t.reduce((s,p)=>s+p[1],0)/t.length;g.fillStyle='#111';g.strokeText(b.name,x,y);g.fillText(b.name,x,y)}
+for(const l of L){dot(l.p,sel&&sel.it===l?'#ffb000':'#d33',6);const[x,y]=pr(l.p);g.fillStyle='#111';g.strokeText(l.name||'Landmark',x,y-10*R);g.fillText(l.name||'Landmark',x,y-10*R)}}
+function segDist(p,a1,b1){const dx=b1[0]-a1[0],dy=b1[1]-a1[1],t=Math.max(0,Math.min(1,((p[0]-a1[0])*dx+(p[1]-a1[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p[0]-a1[0]-t*dx,p[1]-a1[1]-t*dy)}
+function pick(x,y){const lm=L.find(l=>{const q=pr(l.p);return Math.hypot(q[0]-x,q[1]-y)<14*R});if(lm)return{k:'l',it:lm};
+const b=[...drawn].reverse().find(b=>b.hit.some(f=>{path(f,1);return g.isPointInPath(x,y)}));if(b)return{k:'b',it:b};
+const pa=P.find(l=>l.ll.slice(1).some((p,i)=>segDist([x,y],pr(l.ll[i]),pr(p))<8*R));return pa?{k:'p',it:pa}:null}
+function snapPoint(x,y){let best=null,bd=12*R;for(const l of P)for(const p of l.ll){const q=pr(p),d=Math.hypot(q[0]-x,q[1]-y);if(d<bd){bd=d;best=p}}
+for(const b of B)if(b.entrance){const q=pr(b.entrance),d=Math.hypot(q[0]-x,q[1]-y);if(d<bd){bd=d;best=b.entrance}}return best?[...best]:inv(x,y)}
+function tap(x,y){
+if(mode=='path'){draft.push(snapPoint(x,y));panel();draw();return}
+if(mode=='lm'){push();const l={p:inv(x,y),name:'',aliases:[],cat:'Gate'};L.push(l);sel={k:'l',it:l};setMode('sel');changed();$('ln')?.focus();return}
+if(mode=='ent'&&sel&&sel.k=='b'){push();sel.it.entrance=snapPoint(x,y);setMode('sel');changed();return}
+sel=pick(x,y);panel();draw()}
+function setMode(md){if(mode=='path'&&md!='path')draft=[];mode=md;[['mSel','sel'],['mPath','path'],['mLm','lm']].forEach(([id,v])=>$(id).classList.toggle('on',mode==v));panel()}
+const CATS=['Gate','Canteen','Parking','Hostel','Ground','Office','Other'];
+function panel(){const e=$('ed');
+if(mode=='path'){e.innerHTML=`<b>Drawing a footpath</b>: tap along the path; taps near an existing path point or entrance snap to it. ${draft.length} point(s).<br><button id="pu">Undo point</button><button id="pf">Finish path</button><button id="pc">Cancel</button>`;
+$('pu').onclick=()=>{draft.pop();panel();draw()};$('pc').onclick=()=>setMode('sel');$('pf').onclick=()=>{if(draft.length>1){push();P.push({ll:draft,src:'drawn'})}draft=[];setMode('sel');changed()};return}
+if(mode=='lm'){e.innerHTML='<b>Adding a landmark</b>: tap where it is on the map.';return}
+if(mode=='ent'){e.innerHTML='<b>Setting the entrance</b>: tap the door of the selected building (it snaps to a nearby path point).';return}
+if(!sel){e.innerHTML='Tap a building, path or landmark to edit it.';return}
+if(sel.k=='b'){const b=sel.it;e.innerHTML=`<b>Building</b><br><label>Name <input id="n" value="${esc(b.name)}"></label><label>Aliases <input id="al" placeholder="CSE, Computer Science" value="${esc(b.aliases.join(', '))}"></label><label>Floors <input id="v" type="number" min="1" max="30" style="width:80px" value="${b.levels}"></label><br>
+<button id="save">Save</button><button id="ent">${b.entrance?'Move':'Set'} entrance</button><button id="del">Remove (not campus)</button> ${b.entrance?'':'<small>No entrance yet</small>'}`;
+$('save').onclick=()=>{push();b.name=$('n').value.trim();b.aliases=list($('al').value);b.levels=Math.max(1,+$('v').value||1);b.est=false;changed()};
+$('ent').onclick=()=>setMode('ent');$('del').onclick=()=>{push();B=B.filter(x=>x!==b);sel=null;changed()};return}
+if(sel.k=='p'){const l=sel.it;e.innerHTML=`<b>Footpath</b> (${l.src=='drawn'?'drawn here':'from OpenStreetMap'}, ${l.ll.length} points) <button id="del">Delete path</button>`;$('del').onclick=()=>{push();P=P.filter(x=>x!==l);sel=null;changed()};return}
+const l=sel.it;e.innerHTML=`<b>Landmark</b><br><label>Name <input id="ln" value="${esc(l.name)}"></label><label>Aliases <input id="la" value="${esc(l.aliases.join(', '))}"></label><label>Type <select id="lc">${CATS.map(k=>`<option${k==l.cat?' selected':''}>${k}</option>`).join('')}</select></label><br><button id="save">Save</button><button id="del">Delete landmark</button>`;
+$('save').onclick=()=>{push();l.name=$('ln').value.trim();l.aliases=list($('la').value);l.cat=$('lc').value;changed()};$('del').onclick=()=>{push();L=L.filter(x=>x!==l);sel=null;changed()}}
+function status(){const named=B.filter(b=>b.name),ent=named.filter(b=>b.entrance),dr=P.filter(p=>p.src=='drawn').length;
+const pl=(n,w)=>n+' '+w+(n==1?'':'s');$('s').textContent=`${pl(B.length,'building')} (${named.length} named, ${ent.length} with entrance) · ${pl(P.length,'path')} (${dr} drawn) · ${pl(L.length,'landmark')}.`;
+const miss=named.filter(b=>!b.entrance);$('sum').textContent=named.length?(miss.length?`Named buildings without an entrance (${miss.length}); they won't be searchable:`:'Every named building has an entrance.'):'Checklist: name buildings to start.';
+$('miss').innerHTML=miss.map((b,i)=>`<button data-i="${B.indexOf(b)}">${esc(b.name)}</button>`).join('');
+$('miss').querySelectorAll('button').forEach(btn=>btn.onclick=()=>{sel={k:'b',it:B[+btn.dataset.i]};setMode('sel');draw()})}
+let d=null;c.onpointerdown=e=>{d={x:e.clientX,y:e.clientY,m:0};c.setPointerCapture(e.pointerId)};
+c.onpointermove=e=>{if(!d)return;const x=e.clientX-d.x,y=e.clientY-d.y;d.m+=Math.abs(x)+Math.abs(y);px+=x*R;py+=y*R;d.x=e.clientX;d.y=e.clientY;draw()};
+c.onpointerup=e=>{if(d&&d.m<6){const r=c.getBoundingClientRect();tap((e.clientX-r.left)*R,(e.clientY-r.top)*R)}d=null};
+c.onwheel=e=>{e.preventDefault();z*=e.deltaY<0?1.15:1/1.15;draw()};
+$('mSel').onclick=()=>setMode('sel');$('mPath').onclick=()=>{sel=null;setMode('path');draw()};$('mLm').onclick=()=>{sel=null;setMode('lm');draw()};
+$('undo').onclick=()=>{if(!hist.length)return;restore(hist.pop());$('undo').disabled=!hist.length;draft=[];setMode('sel');changed()};
+$('l').onclick=()=>{a-=Math.PI/2;draw()};$('r').onclick=()=>{a+=Math.PI/2;draw()};$('in').onclick=()=>{z*=1.3;draw()};$('out').onclick=()=>{z/=1.3;draw()};
+$('x').onclick=()=>{const F=B.map((b,i)=>{const q=b.ll.slice(0,-1);return{type:'Feature',properties:{name:b.name,aliases:b.aliases,building:'yes',levels:b.levels,height_m:+(b.levels*3.2).toFixed(1),levels_estimated:b.est,entrance:b.entrance,center:[0,1].map(k=>r7(q.reduce((s,p)=>s+p[k],0)/q.length))},geometry:{type:'Polygon',coordinates:[b.ll]}}});
+P.forEach(l=>F.push({type:'Feature',properties:{highway:'footway',source:l.src},geometry:{type:'LineString',coordinates:l.ll}}));
+L.forEach(l=>F.push({type:'Feature',properties:{kind:'landmark',name:l.name,aliases:l.aliases,category:l.cat},geometry:{type:'Point',coordinates:l.p}}));
+$('o').value=JSON.stringify({type:'FeatureCollection',origin:{lat:O[1],lon:O[0]},features:F})};
+$('cp').onclick=()=>{if(!$('o').value)$('x').onclick();navigator.clipboard.writeText($('o').value).then(()=>$('s').textContent='Copied the GeoJSON.').catch(()=>$('o').select())};
+$('reset').onclick=()=>{try{localStorage.removeItem(KEY)}catch(e){}$('s').textContent='Saved session cleared (the map stays until you reload).'};
+onresize=draw;
+try{const s=localStorage.getItem(KEY);if(s){restore(s);status();$('s').textContent+=' Restored your last session.'}}catch(e){}
+panel();draw();
+}
+</script></body></html>

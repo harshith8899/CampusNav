@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSCE 2D Campus Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: a campus wayfinding board, calm and exact
+   IDEA the printed visitor map at a college gate: numbered blocks, legend, "you are here"
+   PICTURE the whole campus drawn from OpenStreetMap, north up, every block numbered and clickable
+   COLOUR warm paper ground, deep ink-blue blocks, lawn green grounds, signal red for "you are here"
+   TYPE Atkinson Hyperlegible (signage legibility) for everything
+   LAYOUT laptop: map 2/3 left, numbered list 1/3 right; phone: title, map, list */
+:root{color-scheme:light dark;--bg:light-dark(#f3eee3,#151b22);--paper:light-dark(#fbf8f1,#1b232c);--ink:light-dark(#18222e,#e8edf2);--mute:light-dark(#5d6670,#9aa6b2);--line:light-dark(#d8d0bf,#2f3a46);--road:light-dark(#ffffff,#3a4654);--roadedge:light-dark(#c9c1b1,#232c36);--path:light-dark(#2a8f7f,#5cc2b0);--campus:light-dark(#ebe5d6,#1f2a33);--ctx:light-dark(#ddd6c7,#26303a);--red:#e0322b;
+--academic:light-dark(#2d5b8c,#6d9fd6);--admin:light-dark(#6a4c93,#a88bd0);--hostel:light-dark(#b8742a,#e0a35c);--hospital:light-dark(#c23b3b,#ec7b7b);--food:light-dark(#d08a1c,#f0b552);--library:light-dark(#1f7a6a,#5cc2ab);--sports:light-dark(#3f8f3a,#7ccf72);--other:light-dark(#7b848e,#8f9aa6);--unknown:light-dark(#a7b4c4,#4c5a6a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif;overflow-x:clip}
+header{padding:18px max(3vw,16px) 12px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(28px,3.4vw,40px);line-height:1.05;letter-spacing:-.02em;margin:0}
+.sub{margin:4px 0 0;color:var(--mute);font-size:15px;max-width:62ch}
+.tally{display:flex;gap:18px;font-size:15px}
+.tally b{display:block;font-size:28px;line-height:1}
+main{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:16px;padding:0 max(3vw,16px) 20px;height:calc(100% - 118px);min-height:560px}
+.mapbox{position:relative;background:var(--paper);border:1px solid var(--line);border-radius:10px;overflow:hidden;touch-action:none}
+#map{position:absolute;inset:0;width:100%;height:100%;cursor:grab;user-select:none}
+#map.drag{cursor:grabbing}
+#map text{font-family:inherit;paint-order:stroke;stroke:var(--paper);stroke-width:3px;stroke-linejoin:round}
+.bld{stroke:var(--paper);stroke-width:1.2;cursor:pointer;vector-effect:non-scaling-stroke}
+.bld:hover{filter:brightness(1.12)}
+.bld.sel{stroke:var(--red);stroke-width:3}
+.tools{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
+.tools button,.legend{background:var(--paper);border:1px solid var(--line);color:var(--ink)}
+.tools button{width:44px;height:44px;border-radius:8px;font:700 20px/1 inherit;cursor:pointer}
+.legend{position:absolute;left:10px;bottom:10px;border-radius:8px;padding:8px 10px;font-size:13px;display:grid;grid-template-columns:repeat(3,auto);gap:3px 12px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.toggles{position:absolute;left:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap}
+.toggles{right:64px}
+.toggles label{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:14px;cursor:pointer;display:flex;align-items:center;gap:6px;min-height:36px}
+.toggles input{min-height:0;padding:0;margin:0;width:18px;height:18px}
+.toggles input[type=range]{width:110px;height:auto}
+aside{display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.ahead{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ahead input{flex:1 1 140px}
+input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:7px 9px;min-height:40px}
+button.act{font:inherit;font-weight:700;font-size:15px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 12px;min-height:44px;cursor:pointer}
+button.act.primary{background:var(--academic);border-color:transparent;color:#fff}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--red);outline-offset:1px}
+#list{overflow-y:auto;flex:1;padding:4px 0}
+.row{display:grid;grid-template-columns:38px minmax(0,1fr);gap:4px 10px;padding:9px 14px;border-bottom:1px solid var(--line)}
+.row.sel{background:color-mix(in srgb,var(--red) 9%,transparent)}
+.num{grid-row:span 2;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:15px;cursor:pointer;border:0}
+.row .f{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:6px}
+.hint{font-size:13px;color:var(--mute)}
+.hint.guess{color:var(--hostel)}
+.row .hint+.hint{grid-column:2}
+.foot{padding:10px 14px;border-top:1px solid var(--line);font-size:13px;color:var(--mute)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:15px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr);height:auto}.mapbox{height:68svh;min-height:380px}aside{max-height:none}#list{overflow:visible}}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>DSCE campus map</h1>
+    <p class="sub">Drawn from OpenStreetMap, north up. Tap a block to name it. Turn on “Campus map overlay” to see the illustrated campus map on top. Names marked “guess” were matched by position; please confirm or correct them.</p>
+  </div>
+  <div class="tally"><div><b id="tNamed">0</b>named</div><div><b id="tGuess">0</b>guesses</div><div><b id="tTotal">0</b>blocks</div></div>
+</header>
+<main>
+  <div class="mapbox">
+    <svg id="map" role="img" aria-label="DSCE campus map"></svg>
+    <div class="toggles">
+      <label><input type="checkbox" id="optNames" checked> Names</label>
+      <label><input type="checkbox" id="optPaths" checked> Paths</label>
+      <label><input type="checkbox" id="optCtx" checked> Neighbourhood</label>
+      <label><input type="checkbox" id="optIll"> Campus map overlay</label>
+      <label id="opWrap" hidden>Fade <input type="range" id="optOp" min="10" max="100" value="55" aria-label="Overlay strength"></label>
+    </div>
+    <div class="tools">
+      <button id="zin" aria-label="Zoom in">+</button>
+      <button id="zout" aria-label="Zoom out">−</button>
+      <button id="zfit" aria-label="Fit campus">⤢</button>
+    </div>
+    <div class="legend" id="legend"></div>
+  </div>
+  <aside>
+    <div class="ahead">
+      <input id="q" type="search" placeholder="Find a block" aria-label="Find a block">
+      <button class="act primary" id="copy">Copy names</button>
+      <button class="act" id="reset">Reset</button>
+    </div>
+    <div id="list"></div>
+    <div class="foot">Edits stay in this browser. When done, press Copy names and paste the text into the chat. Map data © OpenStreetMap contributors.</div>
+  </aside>
+</main>
+<div id="toast" role="status"></div>
+<script>
+{
+const G = __GEOM__;
+const CATS = {academic:'Academic block',admin:'Admin / office',library:'Library',food:'Canteen / food',hostel:'Hostel',hospital:'Hospital',sports:'Sports',other:'Other',unknown:'Not set'};
+const SEED = {
+  25:{name:'Sagar Hospital',cat:'hospital',src:'osm'},
+  5:{name:'Heritage Block',cat:'admin',src:'guess'},
+  7:{name:'Dr. PC Sagar Auditorium',cat:'other',src:'guess'},
+  14:{name:'Mess',cat:'food',src:'guess'},
+  15:{name:'Mess',cat:'food',src:'guess'},
+  9:{name:'College of Paramedical Sciences',cat:'academic',src:'guess'},
+  11:{name:'DSCE Department of Chemistry',cat:'academic',src:'guess'},
+  26:{name:'Dayananda Sagar College of Engineering',cat:'academic',src:'guess'},
+  32:{name:'Department of Biotechnology',cat:'academic',src:'guess'},
+  33:{name:'Dayananda Sagar Business School',cat:'academic',src:'guess'}
+};
+// Illustrated campus map (rotated: its "N" really points east), fitted to OSM by least squares.
+// Pixel (u,v) -> svg (x, -z): X = a*u + c*v + e, Y = b*u + d*v + f.
+const ILL = {w: 1156, h: 912, m: [-0.0326, 0.4747, -0.4634, -0.021, 226.68, -81.90]};
+// OSM block -> number on the illustrated map (position match; '?' = weak match).
+const ILLNO = {6:'1',3:'3',7:'Auditorium',12:'5',21:'7',26:'9',32:'10',35:'11',36:'13',5:'Heritage Block',14:'Mess',15:'Mess',27:'19',29:'20',30:'18',31:'17?',34:'16',33:'15?',10:'25',9:'24',13:'23',28:'21',24:'22',25:'Sagar Hospital',37:'14?'};
+// Places on the illustrated map that are not buildings, in local metres (x east, z north).
+const MARKS = [
+  {n:'Main gate', x:-9, z:9, c:'red'},
+  {n:'Football ground', x:-8, z:-284, c:'sports'},
+  {n:'Tennis court', x:29, z:-259, c:'sports'},
+  {n:'Courts (6)', x:140, z:-138, c:'sports'},
+  {n:'P1 parking', x:-103, z:-46, c:'other'},
+  {n:'Pond', x:130, z:-7, c:'library'}
+];
+const KEY = 'dsce-2d-names-v2';
+let st = {};
+try { st = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { st = {}; }
+const info = n => st[n] || SEED[n] || {name:'',cat:'unknown',src:''};
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pts = p => p.map(([x, z]) => x + ',' + (-z)).join(' ');
+const cen = p => { const q = p.length > 1 && p[0][0] === p[p.length-1][0] && p[0][1] === p[p.length-1][1] ? p.slice(0, -1) : p; return [q.reduce((a, v) => a + v[0], 0) / q.length, -q.reduce((a, v) => a + v[1], 0) / q.length]; };
+const svg = document.getElementById('map');
+let sel = null;
+
+// Fit box: campus outline plus a margin, in svg units (x, -z).
+const ox = G.outline.map(p => p[0]), oz = G.outline.map(p => -p[1]);
+const FIT = {x: Math.min(...ox) - 25, y: Math.min(...oz) - 25, w: Math.max(...ox) - Math.min(...ox) + 50, h: Math.max(...oz) - Math.min(...oz) + 50};
+let vb = {...FIT};
+
+function roadLabel(r) {
+  if (!r.n) return '';
+  const p = r.pts, a = p[Math.floor((p.length - 1) / 2)], b = p[Math.floor((p.length - 1) / 2) + 1] || a;
+  let ang = Math.atan2(-(b[1] - a[1]), b[0] - a[0]) * 180 / Math.PI;
+  if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+  const mx = (a[0] + b[0]) / 2, my = -(a[1] + b[1]) / 2;
+  return `<text x="${mx}" y="${my}" transform="rotate(${ang} ${mx} ${my})" text-anchor="middle" dy="3" font-size="8" fill="var(--mute)">${esc(r.n)}</text>`;
+}
+
+function draw() {
+  const showN = document.getElementById('optNames').checked;
+  const showP = document.getElementById('optPaths').checked;
+  const showC = document.getElementById('optCtx').checked;
+  const k = vb.w / Math.max(1, svg.clientWidth); // metres per screen pixel
+  let h = `<rect x="-2000" y="-2000" width="4000" height="4000" fill="var(--paper)"/>`;
+  if (showC) h += G.context.map(p => `<polygon points="${pts(p)}" fill="var(--ctx)"/>`).join('');
+  h += `<polygon points="${pts(G.outline)}" fill="var(--campus)" stroke="var(--red)" stroke-width="${1.6 * k}" stroke-dasharray="${6 * k} ${4 * k}"/>`;
+  h += G.roads.map(r => `<polyline points="${pts(r.pts)}" fill="none" stroke="var(--roadedge)" stroke-width="${r.w + 2}" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
+  h += G.roads.map(r => `<polyline points="${pts(r.pts)}" fill="none" stroke="var(--road)" stroke-width="${r.w}" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
+  if (showP) h += G.paths.map(p => `<polyline points="${pts(p)}" fill="none" stroke="var(--path)" stroke-width="${1.8 * k}" stroke-dasharray="${5 * k} ${3 * k}" stroke-linecap="round"/>`).join('');
+  if (k < 0.9) h += G.roads.map(roadLabel).join('');
+  const ill = document.getElementById('optIll').checked;
+  h += G.buildings.map(b => { const i = info(b.no); return `<polygon class="bld${sel === b.no ? ' sel' : ''}" data-no="${b.no}" points="${pts(b.pts)}" fill="var(--${i.cat || 'unknown'})"><title>${b.no}. ${esc(i.name || 'Unnamed')}</title></polygon>`; }).join('');
+  if (ill) h += `<image href="campus-map-illustrated.webp" width="${ILL.w}" height="${ILL.h}" transform="matrix(${ILL.m.join(' ')})" opacity="${document.getElementById('optOp').value / 100}" pointer-events="none"/>`;
+  h += MARKS.map(m => `<g pointer-events="none"><rect x="${m.x - 5 * k}" y="${-m.z - 5 * k}" width="${10 * k}" height="${10 * k}" rx="${2 * k}" fill="var(--${m.c})" stroke="var(--paper)" stroke-width="${1.5 * k}"/>${showN ? `<text x="${m.x + 8 * k}" y="${-m.z + 4 * k}" font-size="${11 * k}" font-weight="700" fill="var(--ink)">${esc(m.n)}</text>` : ''}</g>`).join('');
+  const r = 8.5 * k, fs = 11 * k;
+  h += G.buildings.map(b => {
+    const i = info(b.no), [cx, cy] = cen(b.pts);
+    let t = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="var(--ink)" pointer-events="none"/><text x="${cx}" y="${cy}" dy="${fs * 0.36}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="var(--paper)" style="stroke:none" pointer-events="none">${b.no}</text>`;
+    if (showN && i.name) t += `<text x="${cx}" y="${cy + r + fs * 1.15}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="var(--ink)" pointer-events="none">${esc(i.name)}${i.src === 'guess' ? ' ?' : ''}</text>`;
+    return t;
+  }).join('');
+  // North arrow and scale bar, sized in screen pixels.
+  const nx = vb.x + vb.w - 70 * k, ny = vb.y + vb.h - 60 * k;
+  h += `<g pointer-events="none"><path d="M${nx} ${ny - 26 * k} l${8 * k} ${22 * k} l${-8 * k} ${-6 * k} l${-8 * k} ${6 * k}z" fill="var(--ink)"/><text x="${nx}" y="${ny + 12 * k}" text-anchor="middle" font-size="${12 * k}" font-weight="700" fill="var(--ink)">N</text>`;
+  const sl = [10, 20, 50, 100, 200].find(m => m / k > 70) || 200, sx = vb.x + vb.w - 40 * k - sl, sy = vb.y + vb.h - 22 * k;
+  h += `<rect x="${sx}" y="${sy}" width="${sl}" height="${4 * k}" fill="var(--ink)"/><text x="${sx + sl / 2}" y="${sy - 5 * k}" text-anchor="middle" font-size="${11 * k}" fill="var(--ink)">${sl} m</text></g>`;
+  // "You are here" demo dot at the campus origin (north corner, main road).
+  h += `<g pointer-events="none"><circle cx="0" cy="0" r="${14 * k}" fill="var(--red)" opacity=".18"/><circle cx="0" cy="0" r="${6 * k}" fill="var(--red)" stroke="#fff" stroke-width="${2 * k}"/><text x="${10 * k}" y="${-10 * k}" font-size="${11 * k}" font-weight="700" fill="var(--red)">Map origin</text></g>`;
+  svg.innerHTML = h;
+  setVB();
+}
+function setVB() { svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); svg.setAttribute('preserveAspectRatio', 'xMidYMid meet'); }
+function fit() {
+  const W = svg.clientWidth || 600, H = svg.clientHeight || 500, a = W / H;
+  vb = FIT.w / FIT.h > a ? {x: FIT.x, w: FIT.w, h: FIT.w / a, y: FIT.y - (FIT.w / a - FIT.h) / 2} : {y: FIT.y, h: FIT.h, w: FIT.h * a, x: FIT.x - (FIT.h * a - FIT.w) / 2};
+  draw();
+}
+function zoom(f, cx, cy) {
+  if (cx === undefined) { cx = vb.x + vb.w / 2; cy = vb.y + vb.h / 2; }
+  const nw = Math.min(1400, Math.max(40, vb.w * f)), s = nw / vb.w;
+  vb = {x: cx - (cx - vb.x) * s, y: cy - (cy - vb.y) * s, w: nw, h: vb.h * s};
+  draw();
+}
+function toSvg(e) { const r = svg.getBoundingClientRect(), k = vb.w / r.width; return [vb.x + (e.clientX - r.left) * k, vb.y + (e.clientY - r.top) * k]; }
+
+// Pan with pointer drag; pinch with two pointers; wheel to zoom.
+const ptr = new Map(); let last = null, pinch = 0, moved = 0;
+svg.addEventListener('pointerdown', e => { ptr.set(e.pointerId, e); svg.setPointerCapture(e.pointerId); last = e; moved = 0; svg.classList.add('drag'); });
+svg.addEventListener('pointermove', e => {
+  if (!ptr.has(e.pointerId)) return;
+  ptr.set(e.pointerId, e);
+  const r = svg.getBoundingClientRect(), k = vb.w / r.width;
+  if (ptr.size === 2) {
+    const [a, b] = [...ptr.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (pinch) { const m = toSvg({clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2}); zoom(pinch / d, m[0], m[1]); }
+    pinch = d; moved = 99; return;
+  }
+  if (last) { const dx = e.clientX - last.clientX, dy = e.clientY - last.clientY; moved += Math.abs(dx) + Math.abs(dy); vb.x -= dx * k; vb.y -= dy * k; setVB(); }
+  last = e;
+});
+const up = e => { ptr.delete(e.pointerId); if (ptr.size < 2) pinch = 0; if (!ptr.size) { svg.classList.remove('drag'); last = null; if (moved > 4) draw(); } };
+svg.addEventListener('pointerup', e => { const t = document.elementFromPoint(e.clientX, e.clientY); up(e); if (moved <= 4 && t && t.dataset && t.dataset.no) pick(+t.dataset.no, true); });
+svg.addEventListener('pointercancel', up);
+svg.addEventListener('wheel', e => { e.preventDefault(); const [cx, cy] = toSvg(e); zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, cx, cy); }, {passive: false});
+document.getElementById('zin').onclick = () => zoom(1 / 1.4);
+document.getElementById('zout').onclick = () => zoom(1.4);
+document.getElementById('zfit').onclick = fit;
+['optNames', 'optPaths', 'optCtx'].forEach(id => document.getElementById(id).onchange = draw);
+document.getElementById('optIll').onchange = () => { document.getElementById('opWrap').hidden = !document.getElementById('optIll').checked; draw(); };
+document.getElementById('optOp').oninput = draw;
+
+// Side list.
+const list = document.getElementById('list');
+function renderList() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  list.innerHTML = G.buildings.filter(b => !q || String(b.no) === q || info(b.no).name.toLowerCase().includes(q)).map(b => {
+    const i = info(b.no), opts = Object.entries(CATS).map(([v, l]) => `<option value="${v}"${v === (i.cat || 'unknown') ? ' selected' : ''}>${l}</option>`).join('');
+    const hint = i.src === 'guess' ? '<span class="hint guess">Guess from Apple Maps; confirm or fix</span>' : i.src === 'osm' ? '<span class="hint">Name from OpenStreetMap</span>' : i.name ? '<span class="hint">Named by you</span>' : '<span class="hint">Unnamed</span>';
+    const ilh = ILLNO[b.no] ? `<span class="hint">Campus map: ${esc(ILLNO[b.no])}</span>` : '';
+    return `<div class="row${sel === b.no ? ' sel' : ''}" id="row${b.no}"><button class="num" style="background:var(--${i.cat || 'unknown'})" data-go="${b.no}" aria-label="Show block ${b.no} on the map">${b.no}</button><div class="f"><input id="name${b.no}" data-no="${b.no}" value="${esc(i.name)}" placeholder="Name of block ${b.no}" aria-label="Name of block ${b.no}"><select id="cat${b.no}" data-cat="${b.no}" aria-label="Type of block ${b.no}">${opts}</select></div>${hint}${ilh}</div>`;
+  }).join('') || '<p class="hint" style="padding:14px">No block matches.</p>';
+  tally();
+}
+function tally() {
+  const all = G.buildings.map(b => info(b.no));
+  document.getElementById('tNamed').textContent = all.filter(i => i.name && i.src !== 'guess').length;
+  document.getElementById('tGuess').textContent = all.filter(i => i.src === 'guess').length;
+  document.getElementById('tTotal').textContent = all.length;
+}
+function pick(no, fromMap) {
+  sel = no; draw();
+  document.querySelectorAll('.row.sel').forEach(r => r.classList.remove('sel'));
+  const row = document.getElementById('row' + no);
+  if (row) { row.classList.add('sel'); row.scrollIntoView({block: 'nearest'}); if (fromMap) document.getElementById('name' + no).focus({preventScroll: true}); }
+}
+list.addEventListener('input', e => {
+  const n = e.target.dataset.no; if (!n) return;
+  st[n] = {...info(n), name: e.target.value.trim(), src: 'user'}; save(); draw(); tally();
+  const h = e.target.closest('.row').querySelector('.hint'); h.className = 'hint'; h.textContent = 'Named by you';
+});
+list.addEventListener('change', e => {
+  const n = e.target.dataset.cat; if (!n) return;
+  st[n] = {...info(n), cat: e.target.value, src: info(n).src === 'guess' ? 'user' : info(n).src}; save(); draw(); renderList(); pick(+n);
+});
+list.addEventListener('click', e => { const n = e.target.dataset.go; if (!n) return; const b = G.buildings.find(x => x.no === +n), [cx, cy] = cen(b.pts); vb = {w: 160, h: 160 * vb.h / vb.w, x: 0, y: 0}; vb.x = cx - vb.w / 2; vb.y = cy - vb.h / 2; pick(+n); });
+document.getElementById('q').addEventListener('input', renderList);
+document.getElementById('legend').innerHTML = Object.entries(CATS).map(([v, l]) => `<span><i style="background:var(--${v})"></i>${l}</span>`).join('');
+
+const toast = m => { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 2200); };
+document.getElementById('copy').onclick = async () => {
+  const out = G.buildings.map(b => { const i = info(b.no); return {no: b.no, campusMap: ILLNO[b.no] || '', name: i.name, type: i.cat || 'unknown', confirmed: i.src !== 'guess'}; });
+  const text = JSON.stringify(out);
+  try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into the chat.'); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.append(ta); ta.select(); toast('Copy blocked: press Ctrl+C now'); }
+};
+document.getElementById('reset').onclick = () => { st = {}; save(); renderList(); draw(); toast('Back to the starting names'); };
+
+const ro = new ResizeObserver(() => fit()); ro.observe(svg);
+renderList();
+}
+</script>
+</body>
+</html>

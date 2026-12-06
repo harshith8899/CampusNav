@@ -1,0 +1,219 @@
+{
+ "campusName": "Converter Fixture",
+ "originLat": 12.909477,
+ "originLon": 77.566833,
+ "buildings": [
+  {
+   "id": "B_CENTRAL_LIBRARY",
+   "name": "Central Library",
+   "aliases": [
+    "Library",
+    "Lib"
+   ],
+   "entranceWaypointId": "ENT_CENTRAL_LIBRARY",
+   "footprint": [
+    {
+     "x": -15.0,
+     "z": 45.0
+    },
+    {
+     "x": 15.0,
+     "z": 45.0
+    },
+    {
+     "x": 15.0,
+     "z": 70.0
+    },
+    {
+     "x": -15.0,
+     "z": 70.0
+    }
+   ],
+   "floors": 3,
+   "height": 9.6
+  },
+  {
+   "id": "B_CSE_BLOCK",
+   "name": "CSE Block",
+   "aliases": [
+    "CSE",
+    "Computer Science"
+   ],
+   "entranceWaypointId": "ENT_CSE_BLOCK",
+   "footprint": [
+    {
+     "x": 40.0,
+     "z": 10.0
+    },
+    {
+     "x": 80.0,
+     "z": 10.0
+    },
+    {
+     "x": 80.0,
+     "z": 40.0
+    },
+    {
+     "x": 40.0,
+     "z": 40.0
+    }
+   ],
+   "floors": 4,
+   "height": 12.8
+  }
+ ],
+ "waypoints": [
+  {
+   "id": "P0001",
+   "x": -60.0,
+   "z": -80.0,
+   "hasGps": true,
+   "lat": 12.9087575,
+   "lon": 77.5662794,
+   "type": 0,
+   "name": "",
+   "aliases": []
+  },
+  {
+   "id": "P0002",
+   "x": -60.0,
+   "z": 0.0,
+   "hasGps": true,
+   "lat": 12.909477,
+   "lon": 77.5662794,
+   "type": 0,
+   "name": "",
+   "aliases": []
+  },
+  {
+   "id": "P0003",
+   "x": 60.0,
+   "z": 0.0,
+   "hasGps": true,
+   "lat": 12.909477,
+   "lon": 77.5673866,
+   "type": 0,
+   "name": "",
+   "aliases": []
+  },
+  {
+   "id": "P0004",
+   "x": 0.0,
+   "z": 0.0,
+   "hasGps": true,
+   "lat": 12.909477,
+   "lon": 77.566833,
+   "type": 0,
+   "name": "",
+   "aliases": []
+  },
+  {
+   "id": "P0005",
+   "x": 0.0,
+   "z": 40.0,
+   "hasGps": true,
+   "lat": 12.9098367,
+   "lon": 77.566833,
+   "type": 0,
+   "name": "",
+   "aliases": []
+  },
+  {
+   "id": "ENT_CENTRAL_LIBRARY",
+   "x": 0.0,
+   "z": 45.0,
+   "hasGps": true,
+   "lat": 12.9098817,
+   "lon": 77.566833,
+   "type": 1,
+   "name": "",
+   "aliases": []
+  },
+  {
+   "id": "ENT_CSE_BLOCK",
+   "x": 50.0,
+   "z": 10.0,
+   "hasGps": true,
+   "lat": 12.9095669,
+   "lon": 77.5672943,
+   "type": 1,
+   "name": "",
+   "aliases": []
+  },
+  {
+   "id": "P0006",
+   "x": 50.0,
+   "z": 0.0,
+   "hasGps": true,
+   "lat": 12.909477,
+   "lon": 77.5672943,
+   "type": 0,
+   "name": "",
+   "aliases": []
+  },
+  {
+   "id": "LM_MAIN_GATE",
+   "x": -60.0,
+   "z": -84.0,
+   "hasGps": true,
+   "lat": 12.9087216,
+   "lon": 77.5662794,
+   "type": 2,
+   "name": "Main Gate",
+   "aliases": [
+    "Gate 1"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "fromId": "ENT_CENTRAL_LIBRARY",
+   "toId": "P0005",
+   "costOverride": 0,
+   "bidirectional": true
+  },
+  {
+   "fromId": "ENT_CSE_BLOCK",
+   "toId": "P0006",
+   "costOverride": 0,
+   "bidirectional": true
+  },
+  {
+   "fromId": "LM_MAIN_GATE",
+   "toId": "P0001",
+   "costOverride": 0,
+   "bidirectional": true
+  },
+  {
+   "fromId": "P0001",
+   "toId": "P0002",
+   "costOverride": 0,
+   "bidirectional": true
+  },
+  {
+   "fromId": "P0002",
+   "toId": "P0004",
+   "costOverride": 0,
+   "bidirectional": true
+  },
+  {
+   "fromId": "P0003",
+   "toId": "P0006",
+   "costOverride": 0,
+   "bidirectional": true
+  },
+  {
+   "fromId": "P0004",
+   "toId": "P0005",
+   "costOverride": 0,
+   "bidirectional": true
+  },
+  {
+   "fromId": "P0004",
+   "toId": "P0006",
+   "costOverride": 0,
+   "bidirectional": true
+  }
+ ],
+ "boundary": []
+}

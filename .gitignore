@@ -28,3 +28,7 @@ crashlytics-build.properties
 # Auto-generated asmdef leftovers (if any local tooling adds these)
 *.pidb
 *.booproj
+
+# Python
+__pycache__/
+*.pyc
