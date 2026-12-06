@@ -35,7 +35,7 @@ namespace CampusNav.EditorTools
         }
 
         [MenuItem("CampusNav/Setup/Enable AR XR Loaders (ARCore + ARKit)")]
-        private static void RunOnce()
+        internal static void RunOnce()
         {
             try
             {

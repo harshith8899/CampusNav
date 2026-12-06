@@ -27,5 +27,33 @@ namespace CampusNav.EditorTools.Tests
             Assert.IsNotNull(GameObject.Find("AR Session Origin"), "NavigationScene is missing its 'AR Session Origin' GameObject.");
             Assert.IsNotNull(GameObject.Find("NavigationController"), "NavigationScene is missing its 'NavigationController' GameObject.");
         }
+
+        [Test]
+        public void NavigationScene_ArGuidanceIsWired()
+        {
+            EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            GameObject go = GameObject.Find("AR Guidance");
+            Assert.IsNotNull(go, "NavigationScene is missing its 'AR Guidance' GameObject.");
+
+            AssertAllReferencesSet(go.GetComponent<CampusNav.Navigation.ArNorthAligner>(), "_arCamera", "_navigator");
+            AssertAllReferencesSet(go.GetComponent<CampusNav.Navigation.ArGuidanceArrow>(), "_controller", "_navigator", "_aligner");
+            AssertAllReferencesSet(go.GetComponent<CampusNav.Navigation.NavigationHud>(), "_controller", "_navigator", "_aligner");
+
+            AssertAllReferencesSet(GameObject.Find("Minimap").GetComponent<CampusNav.Minimap.CampusMap2D>(), "_controller", "_navigator", "_aligner");
+
+            var controller = Object.FindObjectOfType<CampusNav.Navigation.NavigationModeController>();
+            Assert.AreEqual("dsce_campus.json",
+                new UnityEditor.SerializedObject(controller).FindProperty("_campusJsonFileName").stringValue);
+        }
+
+        private static void AssertAllReferencesSet(Component component, params string[] fields)
+        {
+            Assert.IsNotNull(component, "Missing component on 'AR Guidance'.");
+            var so = new UnityEditor.SerializedObject(component);
+            foreach (string f in fields)
+            {
+                Assert.IsNotNull(so.FindProperty(f).objectReferenceValue, $"{component.GetType().Name}.{f} is not assigned.");
+            }
+        }
     }
 }

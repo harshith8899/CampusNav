@@ -115,6 +115,19 @@ namespace CampusNav.Navigation
 
         private IEnumerator StartServicesRoutine()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Android 6+ needs the runtime prompt; the manifest entry alone is not enough.
+            if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.FineLocation))
+            {
+                UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.FineLocation);
+                float waited = 0f;
+                while (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.FineLocation) && waited < 30f)
+                {
+                    yield return new WaitForSeconds(0.5f);
+                    waited += 0.5f;
+                }
+            }
+#endif
             if (!Input.location.isEnabledByUser)
             {
                 Debug.LogWarning("CampusNav: location services are disabled by the user/OS. Outdoor GPS navigation will not work until enabled in device settings.");

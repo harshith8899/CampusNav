@@ -1,23 +1,25 @@
+using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using CampusNav.Data;
 using CampusNav.Search;
 using CampusNav.Pathfinding;
+using CampusNav.Utils;
 
 namespace CampusNav.Navigation
 {
-    public enum NavMode { Outdoor, Indoor }
-
     /// <summary>
-    /// The top-level orchestrator: loads map data once, builds the search
-    /// index and graph, computes routes, and switches between outdoor
-    /// (GPS/compass) and indoor (QR/AR) navigation as the player moves.
+    /// The top-level orchestrator: loads campus data once, builds the search
+    /// index and footpath graph, computes a route from the user's GPS
+    /// position, and advances along it as the user walks, pushing the next
+    /// waypoint to the guidance arrow.
     ///
-    /// This is the one script a scene actually needs to wire up in the
-    /// Inspector to get end-to-end navigation working; everything else
-    /// (search, pathfinding, GPS, AR arrow) is a supporting piece this
-    /// controller drives.
+    /// When there is no footpath route (the places file has no edges, or the
+    /// destination is not connected), it falls back to direct guidance: the
+    /// target is the destination itself, in a straight line.
+    ///
+    /// (Kept under its v1 name so existing scene references stay valid; in
+    /// v2 there is only one mode — outdoor GPS/compass navigation.)
     /// </summary>
     public class NavigationModeController : MonoBehaviour
     {
@@ -28,80 +30,167 @@ namespace CampusNav.Navigation
         [SerializeField] private GpsCompassNavigator _gpsNavigator;
         [SerializeField] private OutdoorArrowUI _outdoorArrow;
 
-        [Header("Indoor")]
-        [SerializeField] private WaypointLocalizer _localizer;
-        [SerializeField] private ArAnchoredArrow _arArrow;
-
         [Header("Tuning")]
         [SerializeField] private float _waypointArrivalRadiusMeters = 2.5f;
+        [Tooltip("Distance at which the final destination counts as reached. Phone GPS is only good to ~5-10 m, so this is larger than the waypoint radius.")]
+        [SerializeField] private float _destinationArrivalRadiusMeters = 8f;
 
-        public NavMode CurrentMode { get; private set; } = NavMode.Outdoor;
-        public RoomSearchIndex SearchIndex { get; private set; }
+        public CampusData Campus { get; private set; }
+        public PlaceSearchIndex SearchIndex { get; private set; }
+        public MapGraph Graph { get; private set; }
 
-        private CampusData _campus;
+        /// <summary>The active route's waypoint ids, or null when not navigating.</summary>
+        public IReadOnlyList<string> CurrentPath => _currentPath;
+
+        /// <summary>
+        /// Index into CurrentPath of the last waypoint reached. In direct mode
+        /// CurrentPath is just the destination and this is -1 until arrival.
+        /// </summary>
+        public int CurrentPathIndex => _currentPathIndex;
+
+        public bool IsNavigating => _currentPath != null;
+
+        /// <summary>True when guiding in a straight line (no footpath route).</summary>
+        public bool IsDirect { get; private set; }
+
+        /// <summary>True once the user is within the destination arrival radius.</summary>
+        public bool HasArrived => _currentPath != null && _currentPathIndex >= _currentPath.Count - 1;
+
+        public string DestinationId => _currentPath != null ? _currentPath[_currentPath.Count - 1] : null;
+
+        /// <summary>What to call the destination on screen ("Block 9", "Main Gate").</summary>
+        public string DestinationName { get; private set; }
+
+        /// <summary>The point the arrow should aim at now (next waypoint or destination).</summary>
+        public bool TryGetCurrentTarget(out Vector2 target)
+        {
+            target = default;
+            if (_currentPath == null || HasArrived) return false;
+            return TryGetLocal(_currentPath[_currentPathIndex + 1], out target);
+        }
+
+        public bool TryGetDestination(out Vector2 destination)
+        {
+            destination = default;
+            return _currentPath != null && TryGetLocal(DestinationId, out destination);
+        }
+
+        /// <summary>Straight-line distance from the user to the destination, in metres.</summary>
+        public float DistanceToDestinationMeters =>
+            TryGetDestination(out Vector2 d) ? Vector2.Distance(CurrentLocalPosition(), d) : 0f;
+
+        /// <summary>Raised when a route starts, is cancelled, or its next waypoint changes.</summary>
+        public event Action OnRouteChanged;
+
+        /// <summary>Raised once when the user reaches the destination.</summary>
+        public event Action OnArrived;
+
         private WaypointIndex _waypointIndex;
-        private MapGraph _graph;
         private AStarPathfinder _pathfinder;
 
         private List<string> _currentPath;
         private int _currentPathIndex;
-        private string _goalWaypointId;
 
         private void Awake()
         {
             var provider = new LocalJsonMapDataProvider(_campusJsonFileName);
-            _campus = provider.GetCampusData();
+            Campus = provider.GetCampusData();
+            if (Campus != null) ApplyGpsPositions(Campus);
 
-            _waypointIndex = new WaypointIndex(_campus);
-            SearchIndex = new RoomSearchIndex(_campus, _waypointIndex);
-            _graph = new MapGraph(_campus, _waypointIndex);
-            _pathfinder = new AStarPathfinder(_graph);
+            RebuildIndexes();
 
-            if (_gpsNavigator != null) _gpsNavigator.Initialize(_campus.originLat, _campus.originLon);
-            if (_localizer != null) _localizer.Initialize(_campus, _waypointIndex);
+            if (_gpsNavigator != null && Campus != null) _gpsNavigator.Initialize(Campus.originLat, Campus.originLon);
+        }
+
+        private void RebuildIndexes()
+        {
+            _waypointIndex = new WaypointIndex(Campus);
+            SearchIndex = new PlaceSearchIndex(Campus, _waypointIndex);
+            Graph = new MapGraph(Campus, _waypointIndex);
+            _pathfinder = new AStarPathfinder(Graph);
+        }
+
+        /// <summary>
+        /// Adds a searchable place at a GPS position (e.g. a spot the user
+        /// saved on the phone). Not written back to the bundled file.
+        /// </summary>
+        public WaypointData AddPlace(string id, string name, double lat, double lon)
+        {
+            if (Campus == null || string.IsNullOrEmpty(id) || _waypointIndex.TryGetById(id, out _)) return null;
+            var wp = new WaypointData
+            {
+                id = id,
+                name = name,
+                hasGps = true,
+                lat = lat,
+                lon = lon,
+                type = WaypointType.Landmark,
+            };
+            Vector2 local = GeoConverter.LatLonToLocal(lat, lon, Campus.originLat, Campus.originLon);
+            wp.x = local.x;
+            wp.z = local.y;
+            Campus.waypoints.Add(wp);
+            RebuildIndexes();
+            return wp;
+        }
+
+        public bool RemovePlace(string id)
+        {
+            if (Campus == null || Campus.waypoints.RemoveAll(w => w.id == id) == 0) return false;
+            if (DestinationId == id) CancelNavigation();
+            RebuildIndexes();
+            return true;
         }
 
         private void OnEnable()
         {
-            if (_gpsNavigator != null) _gpsNavigator.OnLocationUpdated += HandleOutdoorPositionUpdated;
-            if (_localizer != null) _localizer.OnLocalized += HandleIndoorLocalized;
+            if (_gpsNavigator != null) _gpsNavigator.OnLocationUpdated += HandlePositionUpdated;
         }
 
         private void OnDisable()
         {
-            if (_gpsNavigator != null) _gpsNavigator.OnLocationUpdated -= HandleOutdoorPositionUpdated;
-            if (_localizer != null) _localizer.OnLocalized -= HandleIndoorLocalized;
+            if (_gpsNavigator != null) _gpsNavigator.OnLocationUpdated -= HandlePositionUpdated;
         }
 
         /// <summary>
-        /// Call this when the user picks a search result. Computes a full
-        /// route from the player's current known position to the target
-        /// waypoint and starts guiding them, in whichever mode currently
-        /// applies (outdoor GPS or indoor AR).
+        /// Call this when the user picks a search result. Routes from the
+        /// footpath node nearest the user's GPS position to the destination
+        /// waypoint and starts guiding them; with no route, guides in a
+        /// straight line instead.
         /// </summary>
-        public bool NavigateTo(string destinationWaypointId)
+        public bool NavigateTo(string destinationWaypointId, string displayName = null)
         {
-            string startId = CurrentMode == NavMode.Indoor && _localizer.HasLocalized
-                ? _localizer.CurrentWaypointId
-                : FindNearestOutdoorNodeId(_gpsNavigator != null ? _gpsNavigator.CurrentLocalPosition : Vector2.zero);
-
-            if (startId == null)
+            if (_waypointIndex == null || !_waypointIndex.TryGetById(destinationWaypointId, out _))
             {
-                Debug.LogWarning("CampusNav: could not determine a starting node for navigation.");
+                Debug.LogWarning($"CampusNav: unknown destination '{destinationWaypointId}'.");
                 return false;
             }
 
-            var path = _pathfinder.FindPath(startId, destinationWaypointId);
-            if (path == null || path.Count == 0) return false;
+            Vector2 here = CurrentLocalPosition();
+            string startId = FindNearestNodeId(here);
+            var path = startId != null ? _pathfinder.FindPath(startId, destinationWaypointId) : null;
 
-            _currentPath = path;
-            _currentPathIndex = 0;
-            _goalWaypointId = destinationWaypointId;
+            DestinationName = !string.IsNullOrEmpty(displayName) ? displayName : NameFor(destinationWaypointId);
 
-            // If we're already "at" the first node, advance immediately so
-            // the arrow points at the next actual step, not our own feet.
-            AdvanceIfArrived(force: true);
-            PushCurrentTargetToActiveArrow();
+            if (path != null && path.Count >= 2)
+            {
+                _currentPath = path;
+                _currentPathIndex = 0;
+                IsDirect = false;
+            }
+            else
+            {
+                _currentPath = new List<string> { destinationWaypointId };
+                _currentPathIndex = -1;
+                IsDirect = true;
+            }
+
+            // Skip any waypoints the user is already standing at, so the
+            // arrow points at the first one still ahead.
+            AdvanceWhileArrived(here);
+            PushCurrentTargetToArrow();
+            OnRouteChanged?.Invoke();
+            if (HasArrived) OnArrived?.Invoke();
             return true;
         }
 
@@ -109,100 +198,105 @@ namespace CampusNav.Navigation
         {
             _currentPath = null;
             _currentPathIndex = 0;
-            _goalWaypointId = null;
+            IsDirect = false;
+            DestinationName = null;
             _outdoorArrow?.ClearTarget();
-            _arArrow?.ClearTarget();
+            OnRouteChanged?.Invoke();
         }
 
-        private void HandleOutdoorPositionUpdated()
+        private void HandlePositionUpdated()
         {
-            if (CurrentMode != NavMode.Outdoor) return;
-            AdvanceIfArrived(force: false);
-            PushCurrentTargetToActiveArrow();
+            if (_currentPath == null) return;
+
+            if (HasArrived) return;
+
+            int before = _currentPathIndex;
+            AdvanceWhileArrived(CurrentLocalPosition());
+            PushCurrentTargetToArrow();
+            if (_currentPathIndex != before) OnRouteChanged?.Invoke();
+            if (HasArrived) OnArrived?.Invoke();
         }
 
-        private void HandleIndoorLocalized(string waypointId)
+        private Vector2 CurrentLocalPosition()
         {
-            var resolved = _waypointIndex.GetById(waypointId);
-            bool enteringBuilding = resolved != null && !resolved.IsOutdoor;
-
-            CurrentMode = enteringBuilding ? NavMode.Indoor : NavMode.Outdoor;
-
-            // Re-anchoring mid-route: if we're already navigating somewhere,
-            // recompute the remaining path from this freshly-confirmed node
-            // rather than trusting dead-reckoned progress along the old path.
-            if (_goalWaypointId != null)
-            {
-                var path = _pathfinder.FindPath(waypointId, _goalWaypointId);
-                if (path != null)
-                {
-                    _currentPath = path;
-                    _currentPathIndex = 0;
-                    AdvanceIfArrived(force: true);
-                }
-            }
-
-            PushCurrentTargetToActiveArrow();
+            return _gpsNavigator != null ? _gpsNavigator.CurrentLocalPosition : Vector2.zero;
         }
 
-        private void AdvanceIfArrived(bool force)
+        private void AdvanceWhileArrived(Vector2 here)
         {
-            if (_currentPath == null || _currentPathIndex >= _currentPath.Count - 1) return;
-
-            if (force)
+            while (_currentPath != null && _currentPathIndex < _currentPath.Count - 1)
             {
-                _currentPathIndex++;
-                return;
-            }
-
-            string nextId = _currentPath[_currentPathIndex + 1];
-            _graph.TryGetPosition(nextId, out Vector3 nextPos);
-
-            Vector2 currentLocal = CurrentMode == NavMode.Outdoor && _gpsNavigator != null
-                ? _gpsNavigator.CurrentLocalPosition
-                : new Vector2(nextPos.x, nextPos.z); // indoor progress advances via QR re-scans, not distance
-
-            float dist = Vector2.Distance(currentLocal, new Vector2(nextPos.x, nextPos.z));
-            if (dist <= _waypointArrivalRadiusMeters)
-            {
-                _currentPathIndex++;
-                AdvanceIfArrived(force: false); // chain through any other waypoints already within radius
+                int nextIndex = _currentPathIndex + 1;
+                if (!TryGetLocal(_currentPath[nextIndex], out Vector2 next)) return;
+                float radius = nextIndex == _currentPath.Count - 1 ? _destinationArrivalRadiusMeters : _waypointArrivalRadiusMeters;
+                if (Vector2.Distance(here, next) > radius) return;
+                _currentPathIndex = nextIndex;
             }
         }
 
-        private void PushCurrentTargetToActiveArrow()
+        private void PushCurrentTargetToArrow()
         {
-            if (_currentPath == null || _currentPathIndex >= _currentPath.Count - 1)
-            {
-                _outdoorArrow?.ClearTarget();
-                _arArrow?.ClearTarget();
-                return;
-            }
+            if (_outdoorArrow == null) return;
+            if (TryGetCurrentTarget(out Vector2 target)) _outdoorArrow.SetTarget(target);
+            else _outdoorArrow.ClearTarget();
+        }
 
-            string nextId = _currentPath[_currentPathIndex + 1];
-            if (!_graph.TryGetPosition(nextId, out Vector3 nextPos)) return;
-
-            if (CurrentMode == NavMode.Outdoor)
+        /// <summary>A building's name for its entrance, else the waypoint's own name, else its id.</summary>
+        public string NameFor(string waypointId)
+        {
+            if (Campus != null)
             {
-                _outdoorArrow?.SetTarget(new Vector2(nextPos.x, nextPos.z));
-                _arArrow?.ClearTarget();
+                var b = Campus.buildings.Find(x => x.entranceWaypointId == waypointId);
+                if (b != null && !string.IsNullOrEmpty(b.name)) return b.name;
             }
-            else
+            if (_waypointIndex != null && _waypointIndex.TryGetById(waypointId, out WaypointData wp) && !string.IsNullOrEmpty(wp.name)) return wp.name;
+            return waypointId;
+        }
+
+        /// <summary>Route points still ahead: the next target onward to the destination.</summary>
+        public List<Vector2> RemainingRoute()
+        {
+            var points = new List<Vector2>();
+            if (_currentPath == null || HasArrived) return points;
+            for (int i = _currentPathIndex + 1; i < _currentPath.Count; i++)
             {
-                _arArrow?.SetTargetCampusPosition(nextPos);
-                _outdoorArrow?.ClearTarget();
+                if (TryGetLocal(_currentPath[i], out Vector2 p)) points.Add(p);
+            }
+            return points;
+        }
+
+        private bool TryGetLocal(string waypointId, out Vector2 local)
+        {
+            local = default;
+            if (waypointId == null || !_waypointIndex.TryGetById(waypointId, out WaypointData wp)) return false;
+            local = new Vector2(wp.x, wp.z);
+            return true;
+        }
+
+        /// <summary>
+        /// Waypoints that carry real GPS coordinates are placed from those,
+        /// so a places file can list lat/lon only and stay consistent with
+        /// the live GPS dot (both go through GeoConverter).
+        /// </summary>
+        public static void ApplyGpsPositions(CampusData campus)
+        {
+            if (campus.waypoints == null) return;
+            foreach (var wp in campus.waypoints)
+            {
+                if (wp == null || !wp.hasGps) continue;
+                Vector2 local = GeoConverter.LatLonToLocal(wp.lat, wp.lon, campus.originLat, campus.originLon);
+                wp.x = local.x;
+                wp.z = local.y;
             }
         }
 
-        private string FindNearestOutdoorNodeId(Vector2 localXZ)
+        private string FindNearestNodeId(Vector2 localXZ)
         {
             string best = null;
             float bestDist = float.MaxValue;
 
-            foreach (var kvp in _waypointIndex.All)
+            foreach (var wp in _waypointIndex.All.Values)
             {
-                if (!kvp.Value.IsOutdoor) continue;
-                var wp = kvp.Value.Waypoint;
                 float d = Vector2.Distance(localXZ, new Vector2(wp.x, wp.z));
                 if (d < bestDist)
                 {

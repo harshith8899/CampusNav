@@ -4,33 +4,32 @@ using System.Collections.Generic;
 namespace CampusNav.Data
 {
     /// <summary>
-    /// Root data model for the entire campus. This is the shape the JSON files
-    /// on disk (or, later, a backend API response) must match.
+    /// Root data model for the campus (outdoor-only, v2). This is the shape
+    /// the bundled campus JSON must match.
     ///
-    /// Coordinate convention:
-    /// - "Local" coordinates (x, z) are meters on a flat plane, all relative to
-    ///   CampusData.originLat/originLon (see Utils/GeoConverter.cs).
-    /// - Floor-local waypoints use the SAME shared local space, just with a
-    ///   floor's vertical offset applied via Floor.elevationMeters.
-    /// - Outdoor waypoints carry real lat/lon; indoor waypoints normally don't
-    ///   need lat/lon at all, since they're resolved via QR anchors instead.
+    /// Coordinate convention: "local" coordinates (x, z) are meters on a
+    /// flat plane relative to originLat/originLon (see Utils/GeoConverter.cs).
+    /// +z is north, +x is east. Every position in the file uses this one
+    /// shared space so buildings, footpaths and the user's GPS fix line up.
     /// </summary>
     [Serializable]
     public class CampusData
     {
         public string campusName;
 
-        // GPS origin point used to convert every lat/lon in this file into
-        // local XZ meters. Pick any fixed point on campus (e.g. main gate).
+        // GPS origin used to convert every lat/lon into local XZ meters.
         public double originLat;
         public double originLon;
 
         public List<BuildingData> buildings = new List<BuildingData>();
 
-        // Outdoor waypoints connect building entrances to each other
-        // (paths, roads, quads). Edges of type Outdoor live here too.
-        public List<WaypointData> outdoorWaypoints = new List<WaypointData>();
-        public List<EdgeData> outdoorEdges = new List<EdgeData>();
+        // The walkable footpath graph: path junctions, building entrances
+        // and named landmarks, plus the footpath segments between them.
+        public List<WaypointData> waypoints = new List<WaypointData>();
+        public List<EdgeData> edges = new List<EdgeData>();
+
+        // Campus outline (local metres), for drawing the map. May be empty.
+        public List<Vec2> boundary = new List<Vec2>();
     }
 
     [Serializable]
@@ -39,78 +38,49 @@ namespace CampusNav.Data
         public string id;
         public string name;
 
-        // The outdoor waypoint ID a user arrives at when walking up to this
-        // building. This is the hand-off point between outdoor and indoor nav.
+        // Extra names people search by, e.g. "Library", "CSE".
+        public List<string> aliases = new List<string>();
+
+        // The waypoint a route to this building ends at.
         public string entranceWaypointId;
 
-        // Ground-floor footprint polygon in local XZ meters (shared campus
-        // coordinate space), used to extrude a low-poly 3D block for the
-        // mini-map. Wound consistently (clockwise) when authored.
+        // Ground footprint polygon in local XZ meters, wound consistently,
+        // extruded into a 3D block on the map.
         public List<Vec2> footprint = new List<Vec2>();
-        public float height = 12f; // meters, used for extrusion
 
-        public List<FloorData> floors = new List<FloorData>();
-
-        // Edges that connect waypoints across two different floors of THIS
-        // building (elevators, stairwells). Kept separate from each floor's
-        // own "edges" list because a single floor doesn't own a cross-floor
-        // connection — it belongs to the building as a whole.
-        public List<EdgeData> crossFloorEdges = new List<EdgeData>();
+        public int floors = 3;
+        public float height = 9.6f; // meters; normally floors x 3.2
     }
 
-    [Serializable]
-    public class FloorData
+    public enum WaypointType
     {
-        public string id;          // globally unique, e.g. "BuildingA_F2"
-        public int level;          // 0 = ground floor, 1 = first floor, etc.
-        public string name;        // display name, e.g. "2nd Floor"
-        public float elevationMeters; // vertical offset from ground, for mini-map stacking
-
-        public List<WaypointData> waypoints = new List<WaypointData>();
-        public List<EdgeData> edges = new List<EdgeData>();
+        PathNode = 0, // a junction or bend on a footpath
+        Entrance = 1, // a building entrance (see BuildingData.entranceWaypointId)
+        Landmark = 2  // a named outdoor place: gate, canteen, parking, ...
     }
 
     [Serializable]
     public class WaypointData
     {
-        public string id;          // globally unique across the whole campus
+        public string id; // globally unique across the campus
 
         // Local XZ position in meters (shared campus coordinate space).
-        // For indoor waypoints this is floor-local-but-campus-aligned: place
-        // them using the same origin/scale as the building footprint.
         public float x;
         public float z;
 
-        // Optional real-world GPS, only meaningful for outdoor waypoints or
-        // building entrances (used to re-derive local x/z, or to sanity-check
-        // authored data against GPS).
+        // Optional real-world GPS for the same point (used to re-derive
+        // x/z or sanity-check authored data).
         public bool hasGps;
         public double lat;
         public double lon;
 
-        // If true, this waypoint corresponds to a physical QR code sticker.
-        // Scanning that QR resolves the player's position/orientation to
-        // this waypoint.
-        public bool isQrAnchor;
-        public string qrCodeId; // the string payload encoded in the QR
+        public WaypointType type;
 
-        // Optional: if this waypoint IS a destination (a room, office, lab),
-        // give it a searchable name. Waypoints that are just path junctions
-        // can leave this blank.
-        public string roomName;
-
-        // Facing direction in degrees (0 = north/+Z), used to orient the
-        // player after a QR scan resolves them to this waypoint.
-        public float anchorHeadingDegrees;
-    }
-
-    public enum EdgeType
-    {
-        Walk = 0,
-        Stairs = 1,
-        Elevator = 2,
-        Outdoor = 3,
-        BuildingTransition = 4 // connects an outdoor waypoint to a building's entrance waypoint
+        // Searchable name and aliases; used for Landmark waypoints. Path
+        // nodes and entrances normally leave these empty (entrances are
+        // found through their building's name).
+        public string name;
+        public List<string> aliases = new List<string>();
     }
 
     [Serializable]
@@ -118,14 +88,11 @@ namespace CampusNav.Data
     {
         public string fromId;
         public string toId;
-        public EdgeType type;
 
-        // Optional manual cost override (e.g. to penalize stairs/elevators).
-        // If <= 0, the pathfinder computes cost from straight-line distance.
+        // If <= 0, the cost is the straight-line distance in meters.
         public float costOverride;
 
-        // Most edges are walkable both ways; set false for one-way cases
-        // (e.g. a one-way turnstile or exit-only door).
+        // Footpaths are walkable both ways unless marked otherwise.
         public bool bidirectional = true;
     }
 
