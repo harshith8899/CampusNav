@@ -1,0 +1,44 @@
+# Publishes the DSCE map editor (tools/map-editor) to GitHub Pages, together with the
+# corrections already committed in tools/data/dsce_corrections.json, so everyone who
+# opens the page starts from the latest agreed map.
+name: Map editor on GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/map-editor/**"
+      - "tools/data/dsce_corrections.json"
+      - ".github/workflows/map-editor-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}map-editor/
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/map-editor
+          cp tools/map-editor/index.html tools/map-editor/editor-data.json tools/map-editor/campus-map-illustrated.webp _site/map-editor/
+          if [ -f tools/data/dsce_corrections.json ]; then cp tools/data/dsce_corrections.json _site/map-editor/; fi
+          printf '<!DOCTYPE html><meta charset="utf-8"><title>CampusNav</title><meta http-equiv="refresh" content="0; url=map-editor/"><a href="map-editor/">DSCE map editor</a>\n' > _site/index.html
+          touch _site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

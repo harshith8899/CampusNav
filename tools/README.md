@@ -3,22 +3,25 @@
 How DSCE map data gets from OpenStreetMap into the app:
 
 ```
-OpenStreetMap (.osm) ─► map-editor (name, floors, aliases, entrances, missing paths, landmarks)
-                     ─► export.geojson ─► converter ─► Assets/StreamingAssets/dsce_campus.json
+OpenStreetMap ─► campus-map-2d/campus_geometry.json ─► data/build_draft_geojson.py ─► converter ─► Assets/StreamingAssets/dsce_campus.json
+                                                            ▲
+                          map editor ─► data/dsce_corrections.json (names, entrances, places, paths)
 ```
 
-## 1. Map editor (`map-editor/index.html`)
+## 1. Map editor (`map-editor/`)
 
-A single-page tool, also published as the **DSCE Isometric Campus Map** artifact on claude.ai. Open either one in a browser.
+A page for correcting the campus map, published as the **DSCE map editor** artifact on claude.ai. It works on a phone, so it can be used walking around campus.
 
-1. Use the **Download the campus area** link to get the `.osm` file, then load it. You can also reload a `.geojson` you exported earlier.
-2. **Select** mode: tap a building to set its name, aliases (comma-separated, e.g. `CSE, Computer Science`), floors, and **Set entrance**. Then tap the door; the tap snaps to a nearby path point. Tap a path to delete a wrong one.
-3. **Draw path**: tap along a footpath OpenStreetMap is missing, then **Finish path**. Taps near an existing path point or entrance snap to it, which keeps the network connected.
-4. **Add landmark**: tap the spot, then give it a name, aliases and a type (gate, canteen, parking, hostel, ground, office, other).
-5. The checklist lists named buildings that still have no entrance. Those won't be searchable in the app.
-6. **Export GeoJSON**, then **Copy**, and save the text as a file, e.g. `tools/data/dsce_export.geojson`.
+- **Select**: tap a building to type its real name, other names people search for, and floors, then **Save and confirm**. Amber edges mark names not confirmed yet. **Move entrance** puts the door where you tap on the building's edge. **Not a building** drops it from the app.
+- **Add place**: tap a spot to add a gate, ground, parking, garden and so on. Tap a place to rename, **Move** or delete it.
+- **Draw path**: tap along a footpath the map is missing. Taps near a path, entrance or place snap onto it so routes connect. Tap an existing path to remove it.
+- **Illustrated map** overlays the campus poster for comparison. **Undo** steps back.
 
-Edits are kept in that browser between visits; **Clear saved session** forgets them. Entrance nodes tagged in OpenStreetMap are picked up automatically.
+**Live for the team at https://harshith8899.github.io/CampusNav/map-editor/** (GitHub Pages, deployed by `.github/workflows/map-editor-pages.yml` on every push to `main` that touches the editor or `tools/data/dsce_corrections.json`). There, edits save on the teammate's device. **Download file** gives `dsce_corrections.json` to send in or commit, and **Add a file** merges someone else's file into yours (the newer edit of each building or place wins; removed and drawn paths are pooled). Everyone starts from the committed corrections, so commit merged files to share progress. On Pages, **Show me** puts your GPS position on the map, and a building or place can be moved to where you're standing.
+
+On the claude.ai artifact, edits save to the artifact's database (and to the browser). To bring them into the app, ask Claude to apply the map editor's corrections. Claude reads them, writes `tools/data/dsce_corrections.json` and reruns the two draft commands below. **Copy as text** gives the same JSON, for when the page can't save online.
+
+`make_editor_data.py` writes `editor-data.json`, the page's starting data. Rerun it after changing the OSM geometry or the defaults in `build_draft_geojson.py`, then republish the page.
 
 ## 2. Converter (`converter/geojson_to_campus.py`)
 
@@ -55,7 +58,7 @@ python tools/converter/geojson_to_campus.py tools/data/dsce_draft.geojson -o Ass
 ```
 
 - The blocks matched to the illustrated campus map are called "Block <its number>". The rest are "Building B<n>", using the numbers on the 2D map page. Each entrance goes where the building comes closest to a footpath.
-- To rename, edit `TEMP_NAMES`, `ALIASES` and `LANDMARKS` at the top of `build_draft_geojson.py`, then rerun both commands.
+- Corrections from the map editor in `tools/data/dsce_corrections.json` are applied on top (real names, aliases, floors, entrances, places, removed and added paths). `TEMP_NAMES`, `ALIASES` and `LANDMARKS` are only the starting defaults.
 - `--join-gaps 10` links footpath pieces that stop within 10 m of the network. The OSM path to the Main Gate needed this.
 
 ## 2D campus map page (`campus-map-2d/`)

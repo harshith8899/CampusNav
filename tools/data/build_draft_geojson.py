@@ -7,7 +7,10 @@ Output: tools/data/dsce_draft.geojson
 Names are temporary: blocks matched to the illustrated campus map get its
 number ("Block 9"), the rest get "Building B<n>" from the 2D map's own
 numbering. Each building's entrance is put where it comes closest to a
-footpath. Replace TEMP_NAMES / LANDMARKS once real names are known, then:
+footpath. Corrections made in the map editor (tools/map-editor) are saved
+to tools/data/dsce_corrections.json and applied on top: real names,
+aliases, floors, moved entrances, landmarks, removed and added paths.
+After changing either, run:
 
     python tools/data/build_draft_geojson.py
     python tools/converter/geojson_to_campus.py tools/data/dsce_draft.geojson -o Assets/StreamingAssets/dsce_campus.json --name "DSCE (draft)" --join-gaps 10
@@ -23,6 +26,7 @@ import geojson_to_campus as conv  # noqa: E402
 
 GEOMETRY = os.path.join(HERE, "..", "campus-map-2d", "campus_geometry.json")
 OUT = os.path.join(HERE, "dsce_draft.geojson")
+CORRECTIONS = os.path.join(HERE, "dsce_corrections.json")
 
 # 2D map block number -> temporary name (from the illustrated campus map).
 TEMP_NAMES = {
@@ -76,32 +80,73 @@ def entrance_for(ring, paths):
     return best[1]
 
 
+def load_corrections():
+    """The map editor's corrections, or an empty set when there are none yet."""
+    if not os.path.exists(CORRECTIONS):
+        return {}
+    with open(CORRECTIONS, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def default_landmarks():
+    return [{"id": f"L{i + 1}", "name": n, "x": x, "z": z, "aliases": a, "category": c}
+            for i, (n, x, z, a, c) in enumerate(LANDMARKS)]
+
+
+def building_defaults(no):
+    """Name, aliases and floors for an OSM building number before corrections."""
+    return {"name": TEMP_NAMES.get(no, f"Building B{no}"), "aliases": list(ALIASES.get(no, [])), "floors": 3}
+
+
+def apply_corrections(g, fix):
+    """Returns (paths, buildings, landmarks) with the editor's corrections applied."""
+    removed = set(fix.get("removedPaths", []))
+    paths = [[tuple(p) for p in path] for i, path in enumerate(g["paths"]) if i not in removed]
+    paths += [[tuple(p) for p in path] for path in fix.get("addedPaths", []) if len(path) >= 2]
+    edits = fix.get("buildings", {})
+    buildings = []
+    for b in g["buildings"]:
+        info = building_defaults(b["no"])
+        e = edits.get(str(b["no"]), {})
+        for k in ("name", "aliases", "floors", "entrance"):
+            if e.get(k) not in (None, ""):
+                info[k] = e[k]
+        if e.get("removed"):
+            continue
+        buildings.append((b, info))
+    landmarks = fix.get("landmarks")
+    if landmarks is None:
+        landmarks = default_landmarks()
+    return paths, buildings, landmarks
+
+
 def main():
     g = json.load(open(GEOMETRY, encoding="utf-8"))
-    paths = [[tuple(p) for p in path] for path in g["paths"]]
+    paths, buildings, landmarks = apply_corrections(g, load_corrections())
     feats = [{"type": "Feature", "properties": {"kind": "boundary"},
               "geometry": {"type": "Polygon", "coordinates": [[lonlat(*p) for p in g["outline"]]]}}]
-    for path in g["paths"]:
+    for path in paths:
         feats.append({"type": "Feature", "properties": {"highway": "footway", "source": "osm"},
                       "geometry": {"type": "LineString", "coordinates": [lonlat(*p) for p in path]}})
-    for b in g["buildings"]:
+    for b, info in buildings:
         ring = [tuple(p) for p in b["pts"]]
         if len(ring) > 1 and ring[0] == ring[-1]:
             ring = ring[:-1]
-        name = TEMP_NAMES.get(b["no"], f"Building B{b['no']}")
-        ent = entrance_for(ring, paths)
+        ent = tuple(info["entrance"]) if info.get("entrance") else entrance_for(ring, paths)
+        floors = int(info.get("floors") or 3)
         feats.append({"type": "Feature",
-                      "properties": {"name": name, "aliases": ALIASES.get(b["no"], []) + [f"B{b['no']}"],
-                                     "levels": 3, "entrance": lonlat(*ent) if ent else None},
+                      "properties": {"name": info["name"], "aliases": info["aliases"] + [f"B{b['no']}"],
+                                     "levels": floors, "entrance": lonlat(*ent) if ent else None},
                       "geometry": {"type": "Polygon", "coordinates": [[lonlat(*p) for p in ring + ring[:1]]]}})
-    for name, x, z, aliases, cat in LANDMARKS:
-        feats.append({"type": "Feature", "properties": {"kind": "landmark", "name": name, "aliases": aliases, "category": cat},
-                      "geometry": {"type": "Point", "coordinates": lonlat(x, z)}})
+    for lm in landmarks:
+        feats.append({"type": "Feature", "properties": {"kind": "landmark", "name": lm["name"], "aliases": lm.get("aliases", []),
+                                                        "category": lm.get("category", "other")},
+                      "geometry": {"type": "Point", "coordinates": lonlat(lm["x"], lm["z"])}})
     fc = {"type": "FeatureCollection", "origin": {"lat": conv.DEFAULT_ORIGIN[0], "lon": conv.DEFAULT_ORIGIN[1]},
           "attribution": "Map data (c) OpenStreetMap contributors, ODbL", "features": feats}
     with open(OUT, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(fc, fh, indent=1)
-    print(f"Wrote {OUT}: {len(g['buildings'])} buildings, {len(g['paths'])} paths, {len(LANDMARKS)} landmarks")
+    print(f"Wrote {OUT}: {len(buildings)} buildings, {len(paths)} paths, {len(landmarks)} landmarks")
 
 
 if __name__ == "__main__":
